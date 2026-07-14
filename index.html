@@ -91,6 +91,8 @@
   .fitbox{font-size:12.5px; line-height:1.5;}
   .fitbox .l1{font-weight:700; color:var(--text);} .fitbox .blue{color:var(--blue);} .fitbox .red{color:var(--red);}
   pre.out{white-space:pre-wrap; word-break:break-word; font-size:12.5px; margin:0; color:var(--text);}
+  pre.out .hl-dm{color:var(--accent); font-weight:700;}
+  pre.out .hl-remain{color:var(--green); font-weight:700;}
   canvas{width:100%; height:280px; display:block; background:#0a1622; border-radius:10px; border:1px solid var(--line);}
   .summary{font-size:13px; line-height:1.6;}
   .summary .warn{color:var(--warn);} .summary .ok{color:var(--green);} .summary .info{color:var(--blue);}
@@ -886,7 +888,14 @@ function predictForward(silent){
   L.push(`  ▶ 잔여질량  : ${fmt(remain,3)} mg`);
   L.push(`  ▶ 승화율 x  : ${fmt(x*100,3)} %`);
   if(extrap) L.push("",`  ⚠ ${g(temp)}°C는 측정범위(${fmt(f.t_min_c,1)}~${fmt(f.t_max_c,1)}°C) 밖 (외삽값).`);
-  $("p_out").textContent=L.join("\n");
+  // 승화량=오렌지, 잔여질량=초록으로 굵게 강조 (한눈에 들어오게)
+  const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  $("p_out").innerHTML = L.map(line=>{
+    const e=esc(line);
+    if(line.includes("승화량")) return `<span class="hl-dm">${e}</span>`;
+    if(line.includes("잔여질량")) return `<span class="hl-remain">${e}</span>`;
+    return e;
+  }).join("\n");
 
   // 스윕
   const tLo=Math.floor((f.t_min_c-20)/5)*5, tHi=Math.ceil((f.t_max_c+20)/5)*5;
