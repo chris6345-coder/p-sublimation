@@ -181,6 +181,8 @@
       <h2>온도별 1차반응 검증 <span class="sub">안정구간만 · 구간 간 k 일관성</span></h2>
       <div class="tablewrap"><table id="checkTable"><thead></thead><tbody></tbody></table></div>
     </div>
+
+    <div class="hint" style="text-align:center; padding:2px 0 6px;">P 승화 계산기 · 업데이트 <span id="buildDate"></span> · 데스크톱과 동일 로직</div>
   </section>
 
   <!-- ================= TAB 2: 예측 ================= -->
@@ -253,6 +255,7 @@
 //=================================================================
 //  P 승화 1차반응 Arrhenius 계산 — sublimation_calculator.py 이식
 //=================================================================
+const BUILD = "2026-07-14";          // 코드 업데이트 날짜 (수정 시 갱신)
 const R_GAS = 8.314;                 // J/(mol·K)
 const CV_THRESHOLD_PCT = 20.0;
 const DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1Gg9XJk0p5_yHgD5lgZg9oyTWgkWT1sbZA-BtBs7GwVU/gviz/tq?tqx=out:csv&sheet=%EC%A0%95%EB%A6%AC%EB%B3%B8";
@@ -1007,6 +1010,7 @@ function switchTab(name){
 
 function initUI(){
   loadState();
+  $("buildDate").textContent = BUILD;
   // 상태 → 위젯
   $("url").value = ST.url || DEFAULT_URL;
   $("boundary").value=ST.boundary;
