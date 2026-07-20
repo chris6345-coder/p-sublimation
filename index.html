@@ -257,7 +257,7 @@
 //=================================================================
 //  P 승화 1차반응 Arrhenius 계산 — sublimation_calculator.py 이식
 //=================================================================
-const BUILD = "2026-07-14";          // 코드 업데이트 날짜 (수정 시 갱신)
+const BUILD = "2026-07-17";          // 코드 업데이트 날짜 (수정 시 갱신)
 const R_GAS = 8.314;                 // J/(mol·K)
 const CV_THRESHOLD_PCT = 20.0;
 const DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1Gg9XJk0p5_yHgD5lgZg9oyTWgkWT1sbZA-BtBs7GwVU/gviz/tq?tqx=out:csv&sheet=%EC%A0%95%EB%A6%AC%EB%B3%B8";
@@ -620,8 +620,19 @@ function setStatus(msg,cls){ const s=$("status"); s.textContent=msg; s.className
 function setDot(cls){ $("statusDot").className="dot"+(cls?" "+cls:""); }
 function segSel(id,val){ [...$(id).children].forEach(b=>b.classList.toggle("on", b.dataset.v===val)); }
 
+// 구글시트 편집/뷰 주소(/edit?gid=…)를 CSV 내려받기 주소로 자동 변환
+function normalizeSheetUrl(url){
+  const m = url.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if(!m) return url;
+  if(url.includes("out:csv") || url.includes("format=csv")) return url;
+  const gm = url.match(/[?#&]gid=([0-9]+)/);
+  const gid = gm ? gm[1] : "0";
+  return "https://docs.google.com/spreadsheets/d/"+m[1]+"/gviz/tq?tqx=out:csv&gid="+gid;
+}
+
 async function fetchData(url){
   setDot("load"); setStatus("데이터 불러오는 중…");
+  url = normalizeSheetUrl(url);
   const sep = url.includes("?") ? "&" : "?";
   const res = await fetch(url+sep+"_cb="+Date.now(), {cache:"no-store"});
   if(!res.ok) throw new Error("HTTP "+res.status);

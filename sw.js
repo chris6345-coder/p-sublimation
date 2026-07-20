@@ -1,5 +1,5 @@
 /* P 승화 계산기 — 서비스워커 (앱 셸 오프라인 캐시) */
-const CACHE = "p-subl-v4";
+const CACHE = "p-subl-v5";
 const SHELL = [
   "./",
   "./index.html",
