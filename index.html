@@ -266,7 +266,7 @@
 //=================================================================
 //  P 승화 1차반응 Arrhenius 계산 — sublimation_calculator.py 이식
 //=================================================================
-const BUILD = "2026-07-17";          // 코드 업데이트 날짜 (수정 시 갱신)
+const BUILD = "2026-07-31";          // 코드 업데이트 날짜 (수정 시 갱신)
 const R_GAS = 8.314;                 // J/(mol·K)
 const CV_THRESHOLD_PCT = 20.0;
 const DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1Gg9XJk0p5_yHgD5lgZg9oyTWgkWT1sbZA-BtBs7GwVU/gviz/tq?tqx=out:csv&sheet=%EC%A0%95%EB%A6%AC%EB%B3%B8";
@@ -1038,34 +1038,63 @@ function drawSchedPlot(){
   const S=lastRateSeries;
   if(!S || S.length===0){ ctx.fillStyle="#999"; ctx.font="13px sans-serif"; ctx.textAlign="center";
     ctx.fillText("스케줄을 계산하면 그래프가 표시됩니다", W/2, H/2); return; }
-  const left=52,right=14,top=12,bottom=34;
+  const left=58,right=16,top=22,bottom=40;
   const px0=left,px1=W-right,py0=top,py1=H-bottom;
   const xmax=Math.max(...S.map(p=>p.t))||1;
   let ymax=Math.max(...S.map(p=>p.rate))*1.10||1;
   if(lastMinRate) ymax=Math.max(ymax,lastMinRate*1.10);
   const sx=v=>px0+v/xmax*(px1-px0), sy=v=>py1-v/ymax*(py1-py0);
-  // grid + ticks (검은 축·회색 격자, Origin 스타일)
-  ctx.font="9px monospace";
-  for(let i=0;i<=5;i++){
-    const xv=xmax*i/5, X=sx(xv);
-    ctx.strokeStyle="#eee"; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(X,py0);ctx.lineTo(X,py1);ctx.stroke();
-    ctx.fillStyle="#333"; ctx.textAlign="center"; ctx.fillText(xv.toFixed(0),X,py1+13);
-    const yv=ymax*i/5, Y=sy(yv);
-    ctx.strokeStyle="#eee"; ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px1,Y);ctx.stroke();
-    ctx.fillStyle="#333"; ctx.textAlign="right"; ctx.fillText(yv.toFixed(0),px0-5,Y+3);
+  const AXIS="#1a1a1a", GRID="#c9c9c9", LINE="#e6197a", TKMAJ=8, TKMIN=4;
+  const niceStep=(span,target=5)=>{const raw=span/Math.max(1,target);
+    const mag=raw>0?Math.pow(10,Math.floor(Math.log10(raw))):1;
+    for(const m of [1,2,2.5,5,10]) if(raw<=m*mag) return m*mag; return 10*mag;};
+  // X축: major=60min(값), minor=30min(눈금)
+  ctx.textBaseline="alphabetic";
+  for(let x=0;x<=xmax+1e-6;x+=30){
+    const X=sx(x), isMaj=(Math.round(x)%60===0);
+    if(isMaj){
+      ctx.strokeStyle=GRID; ctx.lineWidth=1; ctx.setLineDash([3,3]);
+      ctx.beginPath();ctx.moveTo(X,py0);ctx.lineTo(X,py1);ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle=AXIS; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMAJ);ctx.stroke();
+      ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="center";
+      ctx.fillText(x.toFixed(0),X,py1+13);
+    }else{
+      ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMIN);ctx.stroke();
+    }
   }
-  ctx.strokeStyle="#333"; ctx.lineWidth=1; ctx.strokeRect(px0,py0,px1-px0,py1-py0);
+  // Y축: nice step major(값)+minor(눈금)
+  const ystep=niceStep(ymax);
+  for(let y=0;y<=ymax+1e-6;y+=ystep){
+    const Y=sy(y);
+    ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px0+TKMAJ,Y);ctx.stroke();
+    ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="right";
+    ctx.fillText(y.toFixed(0),px0-7,Y+3);
+    const ym=y+ystep/2;
+    if(ym<=ymax+1e-6){const Ym=sy(ym);
+      ctx.beginPath();ctx.moveTo(px0,Ym);ctx.lineTo(px0+TKMIN,Ym);ctx.stroke();}
+  }
+  // 굵은 축 프레임
+  ctx.strokeStyle=AXIS; ctx.lineWidth=2; ctx.strokeRect(px0,py0,px1-px0,py1-py0);
   // 최소 승화량 기준선
   if(lastMinRate && lastMinRate<=ymax){
     const Y=sy(lastMinRate);
-    ctx.strokeStyle="#d33"; ctx.setLineDash([4,3]); ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px1,Y);ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle="#d33"; ctx.textAlign="right"; ctx.fillText("최소 "+lastMinRate.toFixed(0),px1-4,Y-5);
+    ctx.strokeStyle="#d33"; ctx.lineWidth=1; ctx.setLineDash([4,3]); ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px1,Y);ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle="#d33"; ctx.font="9px monospace"; ctx.textAlign="right"; ctx.fillText("최소 "+lastMinRate.toFixed(0),px1-4,Y-5);
   }
-  // 곡선
-  ctx.strokeStyle="#1f6fe0"; ctx.lineWidth=2; ctx.beginPath();
+  // 곡선(마젠타)
+  ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();
   S.forEach((p,i)=>{ const X=sx(p.t),Y=sy(p.rate); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); });
   ctx.stroke();
-  ctx.fillStyle="#333"; ctx.textAlign="center"; ctx.fillText("시간 (min)",(px0+px1)/2,H-4);
+  // 범례 박스(좌상단)
+  const lx=px0+14, ly=py0+12;
+  ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(lx+26,ly);ctx.stroke();
+  ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="middle";
+  ctx.fillText("시간당 승화량",lx+32,ly); ctx.textBaseline="alphabetic";
+  // 축 제목
+  ctx.fillStyle=AXIS; ctx.font="bold 11px sans-serif"; ctx.textAlign="center";
+  ctx.fillText("Time (min)",(px0+px1)/2,H-5);
+  ctx.save(); ctx.translate(13,(py0+py1)/2); ctx.rotate(-Math.PI/2);
+  ctx.textAlign="center"; ctx.fillText("Sublimation rate (mg/hr)",0,0); ctx.restore();
 }
 
 function showSegDetail(idx){
