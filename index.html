@@ -557,8 +557,21 @@ function buildFloorSchedule(fit, m0, minRatePerHour, totalTime, maxTempC, opts){
     return hardCap+1;
   }
 
+  function sustainOverTemp(mass,dur,lower,tt){
+    tt=tt||0; let temp=Math.trunc(lower);
+    while(temp<=hardCap){
+      const kk=effK(temp,tt);
+      if(kk*mass*Math.exp(-kk*dur) >= minRate-1e-12) return temp;
+      temp++;
+    }
+    return hardCap+1;
+  }
+
   let temp;
   if(startTempC!==null) temp=Math.round(startTempC);
+  // 첫 구간은 경계시간(boundary) 전체를 한 온도로 고정하므로,
+  // 구간 끝(t=boundary)에서도 최소 승화량을 유지하도록 온도를 선택한다.
+  else if(twoPhase) temp=sustainOverTemp(m,Math.min(boundary,totalTime),trustLo,0);
   else if(rampInterval!==null) temp=intervalSustainTemp(m,trustLo,0);
   else temp=minTempForRate(m,targetRate,trustLo,0);
 
