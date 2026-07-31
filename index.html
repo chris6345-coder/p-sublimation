@@ -230,6 +230,15 @@
       <div class="tablewrap"><table id="schedTable"><thead></thead><tbody></tbody></table></div>
     </div>
     <div class="card">
+      <h2>시간당 승화량 vs 시간 <span class="sub">— Origin 스타일</span></h2>
+      <canvas id="schedPlot" style="height:240px;background:#fff"></canvas>
+    </div>
+    <div class="card">
+      <h2>Origin 붙여넣기용 데이터 <span class="sub">— 탭 구분</span></h2>
+      <button id="btnCopySched" class="btn gray" style="margin-bottom:8px">데이터 복사</button>
+      <textarea id="schedData" readonly style="width:100%;height:150px;font-family:monospace;font-size:12px;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;box-sizing:border-box;resize:vertical"></textarea>
+    </div>
+    <div class="card">
       <h2>요약</h2>
       <div class="summary" id="schedSummary">—</div>
     </div>
@@ -284,7 +293,7 @@ let SEG_DF = [];      // 현재 압력·투입량 필터된 구간
 let SEG_USE = [];     // 각 구간 사용 여부(bool)
 let SEG_USED = [];    // 체크된 구간
 let FIT = null, FIT_EARLY = null, TWO_PHASE = false;
-let predictRan=false, scheduleRan=false, lastSched=null;
+let predictRan=false, scheduleRan=false, lastSched=null, lastRateSeries=null, lastMinRate=null;
 
 //------------------------- CSV 파서 -------------------------
 function parseCSV(text){
@@ -993,6 +1002,70 @@ function computeSchedule(silent){
   else if(nExtrap>0) html+=`<span class="info">※ ${nExtrap}개 구간이 신뢰구간 밖(외삽). 실험 검증 권장.</span>`;
   else html+=`<span class="ok">전 구간 최소 승화량 만족 (측정범위 내 온도만 사용).</span>`;
   $("schedSummary").innerHTML=html;
+
+  // 시간당 승화량 시계열 + 그래프 + Origin 붙여넣기용 텍스트
+  lastRateSeries = schedRateSeries(sched);
+  lastMinRate = minRate;
+  const dl = ["time(min)\t온도(C)\t잔여질량(mg)\t시간당승화량(mg/hr)"];
+  for(const p of lastRateSeries) dl.push(`${p.t.toFixed(1)}\t${p.T}\t${p.m.toFixed(3)}\t${p.rate.toFixed(3)}`);
+  $("schedData").value = dl.join("\n");
+  drawSchedPlot();
+}
+
+// (시간, 온도, 잔여질량, 시간당승화량 mg/hr) 시계열 — 구간 경계 양끝 포함(승온 점프 표시)
+function schedRateSeries(sched, step){
+  step = step||5;
+  const pts=[];
+  for(const r of sched){
+    const t0=r.t_start, t1=r.t_end, k=r.k, m0=r.M_start, T=r.T_used, seg=t1-t0;
+    const n = seg>0 ? Math.max(1, Math.ceil(seg/step)) : 0;
+    for(let i=0;i<=n;i++){
+      const tau=Math.min(i*step, seg);
+      const m=m0*Math.exp(-k*tau);
+      pts.push({t:t0+tau, T, m, rate:k*m*60});
+      if(tau>=seg) break;
+    }
+  }
+  return pts;
+}
+
+function drawSchedPlot(){
+  const cv=$("schedPlot"); const dpr=window.devicePixelRatio||1;
+  const W=cv.clientWidth, H=cv.clientHeight;
+  cv.width=W*dpr; cv.height=H*dpr;
+  const ctx=cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H); ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H);
+  const S=lastRateSeries;
+  if(!S || S.length===0){ ctx.fillStyle="#999"; ctx.font="13px sans-serif"; ctx.textAlign="center";
+    ctx.fillText("스케줄을 계산하면 그래프가 표시됩니다", W/2, H/2); return; }
+  const left=52,right=14,top=12,bottom=34;
+  const px0=left,px1=W-right,py0=top,py1=H-bottom;
+  const xmax=Math.max(...S.map(p=>p.t))||1;
+  let ymax=Math.max(...S.map(p=>p.rate))*1.10||1;
+  if(lastMinRate) ymax=Math.max(ymax,lastMinRate*1.10);
+  const sx=v=>px0+v/xmax*(px1-px0), sy=v=>py1-v/ymax*(py1-py0);
+  // grid + ticks (검은 축·회색 격자, Origin 스타일)
+  ctx.font="9px monospace";
+  for(let i=0;i<=5;i++){
+    const xv=xmax*i/5, X=sx(xv);
+    ctx.strokeStyle="#eee"; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(X,py0);ctx.lineTo(X,py1);ctx.stroke();
+    ctx.fillStyle="#333"; ctx.textAlign="center"; ctx.fillText(xv.toFixed(0),X,py1+13);
+    const yv=ymax*i/5, Y=sy(yv);
+    ctx.strokeStyle="#eee"; ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px1,Y);ctx.stroke();
+    ctx.fillStyle="#333"; ctx.textAlign="right"; ctx.fillText(yv.toFixed(0),px0-5,Y+3);
+  }
+  ctx.strokeStyle="#333"; ctx.lineWidth=1; ctx.strokeRect(px0,py0,px1-px0,py1-py0);
+  // 최소 승화량 기준선
+  if(lastMinRate && lastMinRate<=ymax){
+    const Y=sy(lastMinRate);
+    ctx.strokeStyle="#d33"; ctx.setLineDash([4,3]); ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px1,Y);ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle="#d33"; ctx.textAlign="right"; ctx.fillText("최소 "+lastMinRate.toFixed(0),px1-4,Y-5);
+  }
+  // 곡선
+  ctx.strokeStyle="#1f6fe0"; ctx.lineWidth=2; ctx.beginPath();
+  S.forEach((p,i)=>{ const X=sx(p.t),Y=sy(p.rate); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); });
+  ctx.stroke();
+  ctx.fillStyle="#333"; ctx.textAlign="center"; ctx.fillText("시간 (min)",(px0+px1)/2,H-4);
 }
 
 function showSegDetail(idx){
@@ -1025,6 +1098,7 @@ function switchTab(name){
   $("page-"+name).classList.add("active");
   document.querySelectorAll("nav.tabbar button").forEach(b=>b.classList.toggle("on", b.dataset.tab===name));
   if(name==="data") requestAnimationFrame(drawPlot);
+  if(name==="sched") requestAnimationFrame(drawSchedPlot);
   window.scrollTo(0,0);
 }
 
@@ -1051,10 +1125,18 @@ function initUI(){
   $("selNone").addEventListener("click",()=>setAllUse(false));
   $("btnPredict").addEventListener("click",()=>predictForward(false));
   $("btnSched").addEventListener("click",()=>computeSchedule(false));
+  $("btnCopySched").addEventListener("click",()=>{
+    const ta=$("schedData"); if(!ta.value) return;
+    navigator.clipboard?.writeText(ta.value).then(()=>setStatus("데이터 복사됨"),()=>{ta.select();document.execCommand("copy");})
+      || (ta.select(),document.execCommand("copy"));
+  });
   document.querySelectorAll("nav.tabbar button").forEach(b=>b.addEventListener("click",()=>switchTab(b.dataset.tab)));
   $("modalClose").addEventListener("click",()=>$("modalBg").classList.remove("show"));
   $("modalBg").addEventListener("click",e=>{ if(e.target===$("modalBg")) $("modalBg").classList.remove("show"); });
-  window.addEventListener("resize",()=>{ if($("page-data").classList.contains("active")) drawPlot(); });
+  window.addEventListener("resize",()=>{
+    if($("page-data").classList.contains("active")) drawPlot();
+    if($("page-sched").classList.contains("active")) drawSchedPlot();
+  });
 
   // 홈화면 추가된 상태(standalone)면 안내 숨김
   if(window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone) $("installTip").style.display="none";
