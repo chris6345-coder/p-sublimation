@@ -230,7 +230,11 @@
       <div class="tablewrap"><table id="schedTable"><thead></thead><tbody></tbody></table></div>
     </div>
     <div class="card">
-      <h2>시간당 승화량 vs 시간 <span class="sub">— Origin 스타일</span></h2>
+      <h2>그래프 vs 시간 <span class="sub">— Origin 스타일</span></h2>
+      <div class="seg" id="schedMode" style="margin-bottom:8px">
+        <button data-v="rate" class="on">시간당 승화량</button>
+        <button data-v="mass">잔여질량</button>
+      </div>
       <canvas id="schedPlot" style="height:240px;background:#fff"></canvas>
     </div>
     <div class="card">
@@ -261,7 +265,11 @@
       <div class="tablewrap"><table id="customTable"><thead></thead><tbody></tbody></table></div>
     </div>
     <div class="card">
-      <h2>잔여질량 vs 시간 <span class="sub">— Origin 스타일</span></h2>
+      <h2>그래프 vs 시간 <span class="sub">— Origin 스타일</span></h2>
+      <div class="seg" id="customMode" style="margin-bottom:8px">
+        <button data-v="rate">시간당 승화량</button>
+        <button data-v="mass" class="on">잔여질량</button>
+      </div>
       <canvas id="customPlot" style="height:260px;background:#fff"></canvas>
     </div>
     <div class="card">
@@ -1075,26 +1083,30 @@ function schedRateSeries(sched, step){
   return pts;
 }
 
-function drawSchedPlot(){
-  const cv=$("schedPlot"); const dpr=window.devicePixelRatio||1;
+// Origin 스타일 공용 드로어. metric="rate"(시간당 승화량) | "mass"(잔여질량)
+// opts: {minRate(rate모드 기준선), boundary(2단계 경계선), emptyMsg}
+function drawMetricPlot(cv, S, metric, opts){
+  opts=opts||{};
+  const dpr=window.devicePixelRatio||1;
   const W=cv.clientWidth, H=cv.clientHeight;
   cv.width=W*dpr; cv.height=H*dpr;
   const ctx=cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,W,H); ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H);
-  const S=lastRateSeries;
   if(!S || S.length===0){ ctx.fillStyle="#999"; ctx.font="13px sans-serif"; ctx.textAlign="center";
-    ctx.fillText("스케줄을 계산하면 그래프가 표시됩니다", W/2, H/2); return; }
+    ctx.fillText(opts.emptyMsg||"", W/2, H/2); return; }
+  const isRate=(metric==="rate");
+  const val=p=> isRate ? p.rate : p.m;
   const left=58,right=16,top=22,bottom=40;
   const px0=left,px1=W-right,py0=top,py1=H-bottom;
   const xmax=Math.max(...S.map(p=>p.t))||1;
-  let ymax=Math.max(...S.map(p=>p.rate))*1.10||1;
-  if(lastMinRate) ymax=Math.max(ymax,lastMinRate*1.10);
+  let ymax=Math.max(...S.map(val))*(isRate?1.10:1.05)||1;
+  const showMin = isRate && opts.minRate;
+  if(showMin) ymax=Math.max(ymax,opts.minRate*1.10);
   const sx=v=>px0+v/xmax*(px1-px0), sy=v=>py1-v/ymax*(py1-py0);
-  const AXIS="#1a1a1a", GRID="#c9c9c9", LINE="#e6197a", TKMAJ=8, TKMIN=4;
+  const AXIS="#1a1a1a", GRID="#c9c9c9", LINE="#e6197a", BND="#12a150", TKMAJ=8, TKMIN=4;
   const niceStep=(span,target=5)=>{const raw=span/Math.max(1,target);
     const mag=raw>0?Math.pow(10,Math.floor(Math.log10(raw))):1;
     for(const m of [1,2,2.5,5,10]) if(raw<=m*mag) return m*mag; return 10*mag;};
-  // X축: major=60min(값), minor=30min(눈금)
   ctx.textBaseline="alphabetic";
   for(let x=0;x<=xmax+1e-6;x+=30){
     const X=sx(x), isMaj=(Math.round(x)%60===0);
@@ -1108,7 +1120,6 @@ function drawSchedPlot(){
       ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMIN);ctx.stroke();
     }
   }
-  // Y축: nice step major(값)+minor(눈금)
   const ystep=niceStep(ymax);
   for(let y=0;y<=ymax+1e-6;y+=ystep){
     const Y=sy(y);
@@ -1119,28 +1130,40 @@ function drawSchedPlot(){
     if(ym<=ymax+1e-6){const Ym=sy(ym);
       ctx.beginPath();ctx.moveTo(px0,Ym);ctx.lineTo(px0+TKMIN,Ym);ctx.stroke();}
   }
-  // 굵은 축 프레임
   ctx.strokeStyle=AXIS; ctx.lineWidth=2; ctx.strokeRect(px0,py0,px1-px0,py1-py0);
-  // 최소 승화량 기준선
-  if(lastMinRate && lastMinRate<=ymax){
-    const Y=sy(lastMinRate);
+  // 최소 승화량 기준선 (rate 모드에서만)
+  if(showMin && opts.minRate<=ymax){
+    const Y=sy(opts.minRate);
     ctx.strokeStyle="#d33"; ctx.lineWidth=1; ctx.setLineDash([4,3]); ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px1,Y);ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle="#d33"; ctx.font="9px monospace"; ctx.textAlign="right"; ctx.fillText("최소 "+lastMinRate.toFixed(0),px1-4,Y-5);
+    ctx.setLineDash([]); ctx.fillStyle="#d33"; ctx.font="9px monospace"; ctx.textAlign="right"; ctx.fillText("최소 "+opts.minRate.toFixed(0),px1-4,Y-5);
+  }
+  // 2단계 경계선(초록 점선)
+  if(opts.boundary && opts.boundary<=xmax){
+    const Xb=sx(opts.boundary);
+    ctx.strokeStyle=BND; ctx.lineWidth=1; ctx.setLineDash([5,3]); ctx.beginPath();ctx.moveTo(Xb,py0);ctx.lineTo(Xb,py1);ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=BND; ctx.font="bold 9px sans-serif"; ctx.textAlign="left"; ctx.fillText("경계 "+opts.boundary.toFixed(0)+"min",Xb+3,py0+9);
   }
   // 곡선(마젠타)
   ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();
-  S.forEach((p,i)=>{ const X=sx(p.t),Y=sy(p.rate); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); });
+  S.forEach((p,i)=>{ const X=sx(p.t),Y=sy(val(p)); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); });
   ctx.stroke();
-  // 범례 박스(좌상단)
+  // 범례 + 축 제목
+  const legend = isRate ? "시간당 승화량" : "잔여질량";
+  const ytitle = isRate ? "Sublimation rate (mg/hr)" : "Remaining mass (mg)";
   const lx=px0+14, ly=py0+12;
   ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(lx+26,ly);ctx.stroke();
   ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="middle";
-  ctx.fillText("시간당 승화량",lx+32,ly); ctx.textBaseline="alphabetic";
-  // 축 제목
+  ctx.fillText(legend,lx+32,ly); ctx.textBaseline="alphabetic";
   ctx.fillStyle=AXIS; ctx.font="bold 11px sans-serif"; ctx.textAlign="center";
   ctx.fillText("Time (min)",(px0+px1)/2,H-5);
   ctx.save(); ctx.translate(13,(py0+py1)/2); ctx.rotate(-Math.PI/2);
-  ctx.textAlign="center"; ctx.fillText("Sublimation rate (mg/hr)",0,0); ctx.restore();
+  ctx.textAlign="center"; ctx.fillText(ytitle,0,0); ctx.restore();
+}
+
+let schedPlotMode="rate";
+function drawSchedPlot(){
+  drawMetricPlot($("schedPlot"), lastRateSeries, schedPlotMode,
+    {minRate:lastMinRate, emptyMsg:"스케줄을 계산하면 그래프가 표시됩니다"});
 }
 
 //------------------------- 커스텀 스케줄 → 질량 시뮬레이션 -------------------------
@@ -1240,62 +1263,10 @@ function computeCustom(silent){
   drawCustomPlot();
 }
 
+let customPlotMode="mass";
 function drawCustomPlot(){
-  const cv=$("customPlot"); const dpr=window.devicePixelRatio||1;
-  const W=cv.clientWidth, H=cv.clientHeight;
-  cv.width=W*dpr; cv.height=H*dpr;
-  const ctx=cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.clearRect(0,0,W,H); ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H);
-  const S=customSeries;
-  if(!S || S.length===0){ ctx.fillStyle="#999"; ctx.font="13px sans-serif"; ctx.textAlign="center";
-    ctx.fillText("스케줄을 입력하고 시뮬레이션하면 그래프가 표시됩니다", W/2, H/2); return; }
-  const left=58,right=16,top=22,bottom=40;
-  const px0=left,px1=W-right,py0=top,py1=H-bottom;
-  const xmax=Math.max(...S.map(p=>p.t))||1;
-  const ymax=Math.max(...S.map(p=>p.m))*1.05||1;
-  const sx=v=>px0+v/xmax*(px1-px0), sy=v=>py1-v/ymax*(py1-py0);
-  const AXIS="#1a1a1a", GRID="#c9c9c9", LINE="#e6197a", BND="#12a150", TKMAJ=8, TKMIN=4;
-  const niceStep=(span,target=5)=>{const raw=span/Math.max(1,target);
-    const mag=raw>0?Math.pow(10,Math.floor(Math.log10(raw))):1;
-    for(const m of [1,2,2.5,5,10]) if(raw<=m*mag) return m*mag; return 10*mag;};
-  ctx.textBaseline="alphabetic";
-  for(let x=0;x<=xmax+1e-6;x+=30){
-    const X=sx(x), isMaj=(Math.round(x)%60===0);
-    if(isMaj){
-      ctx.strokeStyle=GRID; ctx.lineWidth=1; ctx.setLineDash([3,3]);
-      ctx.beginPath();ctx.moveTo(X,py0);ctx.lineTo(X,py1);ctx.stroke(); ctx.setLineDash([]);
-      ctx.strokeStyle=AXIS; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMAJ);ctx.stroke();
-      ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="center"; ctx.fillText(x.toFixed(0),X,py1+13);
-    }else{
-      ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMIN);ctx.stroke();
-    }
-  }
-  const ystep=niceStep(ymax);
-  for(let y=0;y<=ymax+1e-6;y+=ystep){
-    const Y=sy(y);
-    ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px0+TKMAJ,Y);ctx.stroke();
-    ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="right"; ctx.fillText(y.toFixed(0),px0-7,Y+3);
-    const ym=y+ystep/2; if(ym<=ymax+1e-6){const Ym=sy(ym); ctx.beginPath();ctx.moveTo(px0,Ym);ctx.lineTo(px0+TKMIN,Ym);ctx.stroke();}
-  }
-  ctx.strokeStyle=AXIS; ctx.lineWidth=2; ctx.strokeRect(px0,py0,px1-px0,py1-py0);
-  // 2단계 경계선(초록 점선)
-  if(customBoundary && customBoundary<=xmax){
-    const Xb=sx(customBoundary);
-    ctx.strokeStyle=BND; ctx.lineWidth=1; ctx.setLineDash([5,3]); ctx.beginPath();ctx.moveTo(Xb,py0);ctx.lineTo(Xb,py1);ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle=BND; ctx.font="bold 9px sans-serif"; ctx.textAlign="left"; ctx.fillText("경계 "+customBoundary.toFixed(0)+"min",Xb+3,py0+9);
-  }
-  // 잔여질량 곡선
-  ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();
-  S.forEach((p,i)=>{ const X=sx(p.t),Y=sy(p.m); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); });
-  ctx.stroke();
-  // 범례
-  const lx=px0+14, ly=py0+12;
-  ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(lx+26,ly);ctx.stroke();
-  ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="middle";
-  ctx.fillText("잔여질량",lx+32,ly); ctx.textBaseline="alphabetic";
-  ctx.fillStyle=AXIS; ctx.font="bold 11px sans-serif"; ctx.textAlign="center"; ctx.fillText("Time (min)",(px0+px1)/2,H-5);
-  ctx.save(); ctx.translate(13,(py0+py1)/2); ctx.rotate(-Math.PI/2);
-  ctx.textAlign="center"; ctx.fillText("Remaining mass (mg)",0,0); ctx.restore();
+  drawMetricPlot($("customPlot"), customSeries, customPlotMode,
+    {boundary:customBoundary, emptyMsg:"스케줄을 입력하고 시뮬레이션하면 그래프가 표시됩니다"});
 }
 
 function showSegDetail(idx){
@@ -1362,6 +1333,10 @@ function initUI(){
     navigator.clipboard?.writeText(ta.value).then(()=>setStatus("데이터 복사됨"),()=>{ta.select();document.execCommand("copy");})
       || (ta.select(),document.execCommand("copy"));
   });
+  $("schedMode").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b)return;
+    schedPlotMode=b.dataset.v; segSel("schedMode",schedPlotMode); drawSchedPlot(); });
+  $("customMode").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b)return;
+    customPlotMode=b.dataset.v; segSel("customMode",customPlotMode); drawCustomPlot(); });
   $("btnCustom").addEventListener("click",()=>computeCustom(false));
   $("btnCopyCustom").addEventListener("click",()=>{
     const ta=$("customData"); if(!ta.value) return;
