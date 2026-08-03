@@ -243,12 +243,44 @@
       <div class="summary" id="schedSummary">—</div>
     </div>
   </section>
+
+  <section class="tab-page" id="page-custom">
+    <div class="card">
+      <h2>온도 스케줄 직접 입력 <span class="sub">스텝을 주면 질량 변화 계산</span></h2>
+      <label class="fld" style="max-width:220px"><span>초기질량 M₀ (mg)</span><input id="cs_m0" type="number" inputmode="decimal" value="2000" /></label>
+      <div class="hint" style="margin-top:10px">한 줄에 스텝 하나: <b>지속시간(min)&nbsp;&nbsp;온도(°C)</b> (공백·쉼표 구분, # 은 주석)</div>
+      <textarea id="cs_steps" style="width:100%;height:120px;font-family:monospace;font-size:13px;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;box-sizing:border-box;resize:vertical;margin-top:4px"># 앞 2시간 고온, 이후 3시간 저온 예시
+120  400
+180  380
+</textarea>
+      <button class="btn" id="btnCustom" style="margin-top:8px;">시뮬레이션</button>
+      <div class="hint" style="margin-top:6px">2단계 모드면 절대시간 경계 기준으로 초기k/안정k가 자동 적용됩니다.</div>
+    </div>
+    <div class="card">
+      <h2>구간별 결과</h2>
+      <div class="tablewrap"><table id="customTable"><thead></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>잔여질량 vs 시간 <span class="sub">— Origin 스타일</span></h2>
+      <canvas id="customPlot" style="height:260px;background:#fff"></canvas>
+    </div>
+    <div class="card">
+      <h2>Origin 붙여넣기용 데이터 <span class="sub">— 탭 구분</span></h2>
+      <button id="btnCopyCustom" class="btn gray" style="margin-bottom:8px">데이터 복사</button>
+      <textarea id="customData" readonly style="width:100%;height:140px;font-family:monospace;font-size:12px;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;box-sizing:border-box;resize:vertical"></textarea>
+    </div>
+    <div class="card">
+      <h2>요약</h2>
+      <div class="summary" id="customSummary">—</div>
+    </div>
+  </section>
 </main>
 
 <nav class="tabbar">
   <button data-tab="data" class="on"><span class="ic">📊</span>데이터</button>
   <button data-tab="predict"><span class="ic">🎯</span>예측</button>
   <button data-tab="sched"><span class="ic">🌡️</span>스케줄</button>
+  <button data-tab="custom"><span class="ic">🧪</span>커스텀</button>
 </nav>
 
 <div class="modal-bg" id="modalBg">
@@ -266,7 +298,7 @@
 //=================================================================
 //  P 승화 1차반응 Arrhenius 계산 — sublimation_calculator.py 이식
 //=================================================================
-const BUILD = "2026-07-31";          // 코드 업데이트 날짜 (수정 시 갱신)
+const BUILD = "2026-08-03";          // 코드 업데이트 날짜 (수정 시 갱신)
 const R_GAS = 8.314;                 // J/(mol·K)
 const CV_THRESHOLD_PCT = 20.0;
 const DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1Gg9XJk0p5_yHgD5lgZg9oyTWgkWT1sbZA-BtBs7GwVU/gviz/tq?tqx=out:csv&sheet=%EC%A0%95%EB%A6%AC%EB%B3%B8";
@@ -284,6 +316,7 @@ const ST = {
   p_temp:"380", p_m0:"200", p_dt:"60",
   r_m0:"1000", r_minrate:"20", r_total:"180", r_starttemp:"", r_interval:"",
   r_ratio:"", r_maxtemp:"400", r_minstep:"",
+  cs_m0:"2000", cs_steps:"",
 };
 function loadState(){ try{ Object.assign(ST, JSON.parse(localStorage.getItem("p_subl_state")||"{}")); }catch(e){} }
 function saveState(){ try{ localStorage.setItem("p_subl_state", JSON.stringify(ST)); }catch(e){} }
@@ -1110,6 +1143,161 @@ function drawSchedPlot(){
   ctx.textAlign="center"; ctx.fillText("Sublimation rate (mg/hr)",0,0); ctx.restore();
 }
 
+//------------------------- 커스텀 스케줄 → 질량 시뮬레이션 -------------------------
+let customSeries=null, customBoundary=0;
+
+// steps: [[지속시간,온도],...]  절대시간 경계 기준 2단계 적용
+function simulateCustomSchedule(fit, m0, steps, fitEarly, boundary, sample){
+  sample=sample||5;
+  const two=(fitEarly!==null && fitEarly!==undefined && boundary>0);
+  const keF=(T)=>fitEarly.k_at(T), klF=(T)=>fit.k_at(T);
+  const effK=(T,tt)=> (two && tt<boundary-1e-9) ? keF(T) : klF(T);
+  const decay=(T,t0,t1)=>{
+    if(!two) return Math.exp(-klF(T)*(t1-t0));
+    const early=Math.max(0,Math.min(t1,boundary)-t0), late=(t1-t0)-early;
+    return Math.exp(-keF(T)*early)*Math.exp(-klF(T)*late);
+  };
+  const rows=[], series=[];
+  let t=0, m=m0, cum=0;
+  if(steps.length) series.push({t:0,T:steps[0][1],m,rate:effK(steps[0][1],0)*m*60});
+  for(const [dur,T] of steps){
+    if(dur<=0) continue;
+    const t0=t, mStart=m, rateStart=effK(T,t0)*mStart*60;
+    let tau=0;
+    while(tau<dur-1e-9){
+      const s=Math.min(sample,dur-tau), a=t0+tau, b=a+s;
+      m=m*decay(T,a,b);
+      series.push({t:b,T,m,rate:effK(T,b-1e-9)*m*60});
+      tau+=s;
+    }
+    t=t0+dur;
+    const mEnd=m, dM=mStart-mEnd; cum+=dM;
+    const crosses=two && (t0<boundary-1e-9) && (t>boundary+1e-9);
+    rows.push({t_start:t0,t_end:t,T_used:T,k:effK(T,t0),M_start:mStart,M_end:mEnd,
+      dM,rate_start:rateStart,rate_end:effK(T,t)*mEnd*60,cum,crosses});
+  }
+  return {rows,series};
+}
+
+function parseCustomSteps(){
+  const raw=$("cs_steps").value;
+  const steps=[]; const lines=raw.split(/\r?\n/);
+  for(let i=0;i<lines.length;i++){
+    const s=lines[i].trim();
+    if(!s || s.startsWith("#")) continue;
+    const parts=s.split(/[\s,\t]+/).filter(x=>x);
+    if(parts.length<2) return {err:`${i+1}번째 줄 형식 오류: '지속시간  온도' 두 값이 필요합니다.`};
+    const dur=parseFloat(parts[0]), temp=parseFloat(parts[1]);
+    if(!isFinite(dur)||!isFinite(temp)) return {err:`${i+1}번째 줄 숫자 오류: '${s}'`};
+    if(!(dur>0)) return {err:`${i+1}번째 줄 지속시간은 0보다 커야 합니다.`};
+    steps.push([dur,temp]);
+  }
+  if(!steps.length) return {err:"스텝을 한 줄 이상 입력하세요. (예:  120  400)"};
+  return {steps};
+}
+
+function computeCustom(silent){
+  if(!FIT){ if(!silent) setStatus("먼저 데이터를 불러오세요.","err"); return; }
+  const m0=parseFloat($("cs_m0").value);
+  if(!(m0>0)){ if(!silent) setStatus("초기질량을 올바른 숫자로 입력하세요.","err"); return; }
+  const p=parseCustomSteps();
+  if(p.err){ if(!silent) setStatus(p.err,"err"); return; }
+
+  ST.cs_m0=$("cs_m0").value; ST.cs_steps=$("cs_steps").value; saveState();
+
+  const fe=TWO_PHASE?FIT_EARLY:null;
+  const boundary=fe?(parseFloat($("boundary").value)||120):0;
+  const {rows,series}=simulateCustomSchedule(FIT,m0,p.steps,fe,boundary);
+  customSeries=series; customBoundary=fe?boundary:0;
+
+  const thead=$("customTable").querySelector("thead"), tbody=$("customTable").querySelector("tbody");
+  thead.innerHTML="<tr><th class='l'>구간(min)</th><th>온도</th><th>k</th><th>M₀</th><th>ΔM</th><th>M₁</th><th>시작(mg/hr)</th><th>종료(mg/hr)</th><th>누적ΔM</th><th class='l'>비고</th></tr>";
+  tbody.innerHTML="";
+  rows.forEach(r=>{
+    let note="";
+    if(r.crosses) note="경계 걸침(초기k→안정k)";
+    else if(fe) note = r.t_start<boundary-1e-9 ? "초기k" : "안정k";
+    if(FIT.is_extrap(r.T_used)) note=(note?note+" · ":"")+"외삽";
+    const tr=document.createElement("tr");
+    if(note.includes("외삽")) tr.className="extrap";
+    tr.innerHTML=`<td class='l'>${fmt(r.t_start,0)}-${fmt(r.t_end,0)}</td><td>${g(r.T_used)}</td><td>${fmt(r.k,6)}</td>`+
+      `<td>${fmt(r.M_start,1)}</td><td>${fmt(r.dM,1)}</td><td>${fmt(r.M_end,1)}</td>`+
+      `<td>${fmt(r.rate_start,1)}</td><td>${fmt(r.rate_end,1)}</td><td>${fmt(r.cum,1)}</td><td class='l'>${note}</td>`;
+    tbody.appendChild(tr);
+  });
+
+  const dl=["time(min)\t온도(C)\t잔여질량(mg)\t시간당승화량(mg/hr)"];
+  for(const pt of series) dl.push(`${pt.t.toFixed(1)}\t${g(pt.T)}\t${pt.m.toFixed(3)}\t${pt.rate.toFixed(3)}`);
+  $("customData").value=dl.join("\n");
+
+  const totalTime=rows.length?rows[rows.length-1].t_end:0;
+  const mFinal=rows.length?rows[rows.length-1].M_end:m0;
+  const totalDM=m0-mFinal, pct=m0?totalDM/m0*100:0;
+  $("customSummary").innerHTML=
+    `총 공정시간 <b>${g(totalTime)}</b> min (${(totalTime/60).toFixed(2)} h) · `+
+    `총 승화량 <b>${fmt(totalDM,1)}</b> mg · 최종 질량 ${fmt(mFinal,1)} mg · 총 승화율 <b>${fmt(pct,2)}</b> %`;
+
+  drawCustomPlot();
+}
+
+function drawCustomPlot(){
+  const cv=$("customPlot"); const dpr=window.devicePixelRatio||1;
+  const W=cv.clientWidth, H=cv.clientHeight;
+  cv.width=W*dpr; cv.height=H*dpr;
+  const ctx=cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H); ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H);
+  const S=customSeries;
+  if(!S || S.length===0){ ctx.fillStyle="#999"; ctx.font="13px sans-serif"; ctx.textAlign="center";
+    ctx.fillText("스케줄을 입력하고 시뮬레이션하면 그래프가 표시됩니다", W/2, H/2); return; }
+  const left=58,right=16,top=22,bottom=40;
+  const px0=left,px1=W-right,py0=top,py1=H-bottom;
+  const xmax=Math.max(...S.map(p=>p.t))||1;
+  const ymax=Math.max(...S.map(p=>p.m))*1.05||1;
+  const sx=v=>px0+v/xmax*(px1-px0), sy=v=>py1-v/ymax*(py1-py0);
+  const AXIS="#1a1a1a", GRID="#c9c9c9", LINE="#e6197a", BND="#12a150", TKMAJ=8, TKMIN=4;
+  const niceStep=(span,target=5)=>{const raw=span/Math.max(1,target);
+    const mag=raw>0?Math.pow(10,Math.floor(Math.log10(raw))):1;
+    for(const m of [1,2,2.5,5,10]) if(raw<=m*mag) return m*mag; return 10*mag;};
+  ctx.textBaseline="alphabetic";
+  for(let x=0;x<=xmax+1e-6;x+=30){
+    const X=sx(x), isMaj=(Math.round(x)%60===0);
+    if(isMaj){
+      ctx.strokeStyle=GRID; ctx.lineWidth=1; ctx.setLineDash([3,3]);
+      ctx.beginPath();ctx.moveTo(X,py0);ctx.lineTo(X,py1);ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle=AXIS; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMAJ);ctx.stroke();
+      ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="center"; ctx.fillText(x.toFixed(0),X,py1+13);
+    }else{
+      ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(X,py1);ctx.lineTo(X,py1-TKMIN);ctx.stroke();
+    }
+  }
+  const ystep=niceStep(ymax);
+  for(let y=0;y<=ymax+1e-6;y+=ystep){
+    const Y=sy(y);
+    ctx.strokeStyle=AXIS; ctx.lineWidth=1; ctx.beginPath();ctx.moveTo(px0,Y);ctx.lineTo(px0+TKMAJ,Y);ctx.stroke();
+    ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="right"; ctx.fillText(y.toFixed(0),px0-7,Y+3);
+    const ym=y+ystep/2; if(ym<=ymax+1e-6){const Ym=sy(ym); ctx.beginPath();ctx.moveTo(px0,Ym);ctx.lineTo(px0+TKMIN,Ym);ctx.stroke();}
+  }
+  ctx.strokeStyle=AXIS; ctx.lineWidth=2; ctx.strokeRect(px0,py0,px1-px0,py1-py0);
+  // 2단계 경계선(초록 점선)
+  if(customBoundary && customBoundary<=xmax){
+    const Xb=sx(customBoundary);
+    ctx.strokeStyle=BND; ctx.lineWidth=1; ctx.setLineDash([5,3]); ctx.beginPath();ctx.moveTo(Xb,py0);ctx.lineTo(Xb,py1);ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=BND; ctx.font="bold 9px sans-serif"; ctx.textAlign="left"; ctx.fillText("경계 "+customBoundary.toFixed(0)+"min",Xb+3,py0+9);
+  }
+  // 잔여질량 곡선
+  ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();
+  S.forEach((p,i)=>{ const X=sx(p.t),Y=sy(p.m); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); });
+  ctx.stroke();
+  // 범례
+  const lx=px0+14, ly=py0+12;
+  ctx.strokeStyle=LINE; ctx.lineWidth=2; ctx.beginPath();ctx.moveTo(lx,ly);ctx.lineTo(lx+26,ly);ctx.stroke();
+  ctx.fillStyle=AXIS; ctx.font="bold 10px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="middle";
+  ctx.fillText("잔여질량",lx+32,ly); ctx.textBaseline="alphabetic";
+  ctx.fillStyle=AXIS; ctx.font="bold 11px sans-serif"; ctx.textAlign="center"; ctx.fillText("Time (min)",(px0+px1)/2,H-5);
+  ctx.save(); ctx.translate(13,(py0+py1)/2); ctx.rotate(-Math.PI/2);
+  ctx.textAlign="center"; ctx.fillText("Remaining mass (mg)",0,0); ctx.restore();
+}
+
 function showSegDetail(idx){
   if(!lastSched||idx<0||idx>=lastSched.length) return;
   const r=lastSched[idx];
@@ -1141,6 +1329,7 @@ function switchTab(name){
   document.querySelectorAll("nav.tabbar button").forEach(b=>b.classList.toggle("on", b.dataset.tab===name));
   if(name==="data") requestAnimationFrame(drawPlot);
   if(name==="sched") requestAnimationFrame(drawSchedPlot);
+  if(name==="custom") requestAnimationFrame(drawCustomPlot);
   window.scrollTo(0,0);
 }
 
@@ -1150,8 +1339,9 @@ function initUI(){
   // 상태 → 위젯
   $("url").value = ST.url || DEFAULT_URL;
   $("boundary").value=ST.boundary;
-  ["p_temp","p_m0","p_dt","r_m0","r_minrate","r_total","r_starttemp","r_interval","r_ratio","r_maxtemp","r_minstep"]
+  ["p_temp","p_m0","p_dt","r_m0","r_minrate","r_total","r_starttemp","r_interval","r_ratio","r_maxtemp","r_minstep","cs_m0"]
     .forEach(id=>{ if(ST[id]!==undefined && ST[id]!=="") $(id).value=ST[id]; });
+  if(ST.cs_steps && ST.cs_steps.trim()) $("cs_steps").value=ST.cs_steps;
   segSel("fitmode",ST.fitmode); segSel("model",ST.model);
   $("boundaryWrap").style.display = ST.model==="two" ? "" : "none";
 
@@ -1172,12 +1362,19 @@ function initUI(){
     navigator.clipboard?.writeText(ta.value).then(()=>setStatus("데이터 복사됨"),()=>{ta.select();document.execCommand("copy");})
       || (ta.select(),document.execCommand("copy"));
   });
+  $("btnCustom").addEventListener("click",()=>computeCustom(false));
+  $("btnCopyCustom").addEventListener("click",()=>{
+    const ta=$("customData"); if(!ta.value) return;
+    navigator.clipboard?.writeText(ta.value).then(()=>setStatus("데이터 복사됨"),()=>{ta.select();document.execCommand("copy");})
+      || (ta.select(),document.execCommand("copy"));
+  });
   document.querySelectorAll("nav.tabbar button").forEach(b=>b.addEventListener("click",()=>switchTab(b.dataset.tab)));
   $("modalClose").addEventListener("click",()=>$("modalBg").classList.remove("show"));
   $("modalBg").addEventListener("click",e=>{ if(e.target===$("modalBg")) $("modalBg").classList.remove("show"); });
   window.addEventListener("resize",()=>{
     if($("page-data").classList.contains("active")) drawPlot();
     if($("page-sched").classList.contains("active")) drawSchedPlot();
+    if($("page-custom").classList.contains("active")) drawCustomPlot();
   });
 
   // 홈화면 추가된 상태(standalone)면 안내 숨김
