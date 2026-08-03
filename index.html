@@ -250,15 +250,39 @@
 
   <section class="tab-page" id="page-custom">
     <div class="card">
-      <h2>온도 스케줄 직접 입력 <span class="sub">스텝을 주면 질량 변화 계산</span></h2>
+      <h2>온도 스케줄 입력</h2>
       <label class="fld" style="max-width:220px"><span>초기질량 M₀ (mg)</span><input id="cs_m0" type="number" inputmode="decimal" value="2000" /></label>
-      <div class="hint" style="margin-top:10px">한 줄에 스텝 하나: <b>지속시간(min)&nbsp;&nbsp;온도(°C)</b> (공백·쉼표 구분, # 은 주석)</div>
-      <textarea id="cs_steps" style="width:100%;height:120px;font-family:monospace;font-size:13px;background:var(--bg2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;box-sizing:border-box;resize:vertical;margin-top:4px"># 앞 2시간 고온, 이후 3시간 저온 예시
-120  400
-180  380
-</textarea>
-      <button class="btn" id="btnCustom" style="margin-top:8px;">시뮬레이션</button>
-      <div class="hint" style="margin-top:6px">2단계 모드면 절대시간 경계 기준으로 초기k/안정k가 자동 적용됩니다.</div>
+      <div class="hint" style="margin:10px 0 4px">방식</div>
+      <div class="seg" id="csType" style="max-width:420px">
+        <button data-v="manual" class="on">전체 수동</button>
+        <button data-v="auto">수동+자동 이어붙이기</button>
+      </div>
+
+      <h3 style="margin:14px 0 4px;font-size:15px">온도 스텝 <span class="sub">수동 구간</span></h3>
+      <div style="display:flex;gap:8px;color:var(--muted);font-size:12px;margin-bottom:4px">
+        <span style="flex:1">지속시간 (min)</span><span style="flex:1">온도 (°C)</span><span style="width:42px"></span>
+      </div>
+      <div id="csSteps"></div>
+      <div style="display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn sm gray" id="btnAddStep">＋ 스텝 추가</button>
+        <span id="csManualTotal" style="color:var(--accent);font-weight:600;font-size:13px"></span>
+      </div>
+
+      <div id="csAutoBox" style="display:none;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:12px">
+        <h3 style="margin:0 0 6px;font-size:14px">자동 승화 스케줄 <span class="sub">수동 구간 이후 · 최소 승화량 유지하며 자동 승온</span></h3>
+        <div class="grid2">
+          <label class="fld"><span>최소 승화량 (mg/hr)</span><input id="cs_auto_min" type="number" inputmode="decimal" value="80" /></label>
+          <label class="fld"><span>총 공정시간 (min)</span><input id="cs_auto_total" type="number" inputmode="decimal" value="600" /></label>
+          <label class="fld"><span>최대온도 (°C)</span><input id="cs_auto_maxtemp" type="number" inputmode="decimal" value="400" /></label>
+          <label class="fld"><span>승온 간격 (min, 비우면 자동)</span><input id="cs_auto_interval" type="number" inputmode="decimal" placeholder="자동" /></label>
+        </div>
+        <div class="hint" id="csAutoInfo" style="margin-top:6px"></div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn sm" id="btnCustom">시뮬레이션</button>
+        <span id="csProcess" style="font-weight:700;font-size:14px"></span>
+      </div>
     </div>
     <div class="card">
       <h2>구간별 결과</h2>
@@ -324,7 +348,8 @@ const ST = {
   p_temp:"380", p_m0:"200", p_dt:"60",
   r_m0:"1000", r_minrate:"20", r_total:"180", r_starttemp:"", r_interval:"",
   r_ratio:"", r_maxtemp:"400", r_minstep:"",
-  cs_m0:"2000", cs_steps:"",
+  cs_m0:"2000", cs_steps:"", cs_type:"manual",
+  cs_auto_min:"80", cs_auto_total:"600", cs_auto_maxtemp:"400", cs_auto_interval:"",
 };
 function loadState(){ try{ Object.assign(ST, JSON.parse(localStorage.getItem("p_subl_state")||"{}")); }catch(e){} }
 function saveState(){ try{ localStorage.setItem("p_subl_state", JSON.stringify(ST)); }catch(e){} }
@@ -549,6 +574,7 @@ function buildFloorSchedule(fit, m0, minRatePerHour, totalTime, maxTempC, opts){
   const minStep = opts.minStep ?? null;
   const fitEarly = opts.fitEarly ?? null;
   const boundary = opts.boundary ?? 0;
+  const tStart = opts.tStart ?? 0;   // 이어붙이기: 임의 시작 시각(절대시간)
 
   const minRate = minRatePerHour/60;
   const trustLo = Math.ceil(fit.t_min_c);
@@ -582,9 +608,9 @@ function buildFloorSchedule(fit, m0, minRatePerHour, totalTime, maxTempC, opts){
              rate_start:k*mStart*60,rate_end:k*mEnd*60,note:noteTxt}, mEnd];
   }
 
-  let rows=[], t=0, m=m0;
+  let rows=[], t=tStart, m=m0;
   let targetRate;
-  if(startTempC!==null) targetRate=Math.max(effK(Math.round(startTempC),0)*m, minRate);
+  if(startTempC!==null) targetRate=Math.max(effK(Math.round(startTempC),t)*m, minRate);
   else if(rateRatio!==null) targetRate=minRate/rateRatio;
   else targetRate=minRate;
 
@@ -610,18 +636,18 @@ function buildFloorSchedule(fit, m0, minRatePerHour, totalTime, maxTempC, opts){
 
   let temp;
   if(startTempC!==null) temp=Math.round(startTempC);
-  // 첫 구간은 경계시간(boundary) 전체를 한 온도로 고정하므로,
+  // 첫 구간은 경계시간(boundary)까지 한 온도로 고정되므로,
   // 구간 끝(t=boundary)에서도 최소 승화량을 유지하도록 온도를 선택한다.
-  else if(twoPhase) temp=sustainOverTemp(m,Math.min(boundary,totalTime),trustLo,0);
-  else if(rampInterval!==null) temp=intervalSustainTemp(m,trustLo,0);
-  else temp=minTempForRate(m,targetRate,trustLo,0);
+  else if(twoPhase && t<boundary-1e-9) temp=sustainOverTemp(m,Math.min(boundary-t,totalTime-t),trustLo,t);
+  else if(rampInterval!==null) temp=intervalSustainTemp(m,trustLo,t);
+  else temp=minTempForRate(m,targetRate,trustLo,t);
 
-  let segStartRate = temp<=hardCap ? effK(temp,0)*m : minRate;
+  let segStartRate = temp<=hardCap ? effK(temp,t)*m : minRate;
 
   if(temp>hardCap){
-    const baseK=fit.k_at(hardCap), mEnd=m*decayFrac(hardCap,0,totalTime);
-    const need=fit.temp_for_k(minRate/mEnd), k0=effK(hardCap,0);
-    rows.push({t_start:0,t_end:totalTime,T_used:hardCap,k:k0,subl_pct:subl10(k0),
+    const baseK=fit.k_at(hardCap), mEnd=m*decayFrac(hardCap,t,totalTime);
+    const need=fit.temp_for_k(minRate/mEnd), k0=effK(hardCap,t);
+    rows.push({t_start:t,t_end:totalTime,T_used:hardCap,k:k0,subl_pct:subl10(k0),
       M_start:m,M_end:mEnd,rate_start:k0*m*60,rate_end:baseK*mEnd*60,
       note:`⚠ 미달: 상한 ${hardCap}°C로도 부족 (종료시점 기준 약 ${need.toFixed(0)}°C 필요·외삽)`});
     return finalize(rows,m0);
@@ -1202,20 +1228,66 @@ function simulateCustomSchedule(fit, m0, steps, fitEarly, boundary, sample){
   return {rows,series};
 }
 
+// ----- 스텝 편집기(행 기반) -----
+let csType="manual";
+function csStepRow(dur,temp){
+  const div=document.createElement("div");
+  div.className="csrow";
+  div.style.cssText="display:flex;gap:8px;margin-bottom:6px;align-items:center";
+  div.innerHTML=
+    `<input type="number" inputmode="decimal" class="cs-dur" value="${dur??''}" style="flex:1;min-width:0"/>`+
+    `<input type="number" inputmode="decimal" class="cs-tmp" value="${temp??''}" style="flex:1;min-width:0"/>`+
+    `<button class="btn sm gray cs-del" style="width:42px;padding:8px 0">✕</button>`;
+  div.querySelector(".cs-del").addEventListener("click",()=>{ div.remove(); csOnStepsChange(); });
+  div.querySelector(".cs-dur").addEventListener("input",csOnStepsChange);
+  div.querySelector(".cs-tmp").addEventListener("input",csOnStepsChange);
+  return div;
+}
+function csAddStep(dur,temp){ $("csSteps").appendChild(csStepRow(dur,temp)); csOnStepsChange(); }
+function csCollectSteps(){
+  return [...document.querySelectorAll("#csSteps .csrow")].map(r=>[
+    r.querySelector(".cs-dur").value.trim(), r.querySelector(".cs-tmp").value.trim()]);
+}
+function csManualMinutes(){
+  let tot=0; for(const [d] of csCollectSteps()){ const v=parseFloat(d); if(isFinite(v)) tot+=v; } return tot;
+}
+function csOnStepsChange(){
+  const tot=csManualMinutes(), n=document.querySelectorAll("#csSteps .csrow").length;
+  $("csManualTotal").textContent=`수동 구간 합계: ${n}스텝 · ${g(tot)} min (${(tot/60).toFixed(2)} h)`;
+  csUpdateAutoInfo();
+  ST.cs_steps=csCollectSteps().map(p=>p.join(" ")).join("\n"); saveState();
+}
+function csUpdateAutoInfo(){
+  const man=csManualMinutes();
+  if(csType!=="auto"){
+    $("csProcess").textContent=`총 공정시간: ${g(man)} min (${(man/60).toFixed(2)} h)`;
+    $("csAutoInfo").textContent=""; return;
+  }
+  const tot=parseFloat($("cs_auto_total").value);
+  if(!isFinite(tot)){ $("csAutoInfo").textContent="총 공정시간을 입력하세요."; $("csProcess").textContent=""; return; }
+  const auto=tot-man;
+  $("csProcess").textContent=`총 공정시간: ${g(tot)} min (${(tot/60).toFixed(2)} h)`;
+  $("csAutoInfo").innerHTML = auto>0
+    ? `자동 구간 = 총 ${g(tot)} − 수동 ${g(man)} = <b>${g(auto)}</b> min (${(auto/60).toFixed(2)} h)`
+    : `<span class="warn">⚠ 총 공정시간이 수동 구간(${g(man)} min)보다 짧아 자동 구간이 없습니다.</span>`;
+}
+function setCsType(v){
+  csType=v; segSel("csType",v);
+  $("csAutoBox").style.display = v==="auto" ? "" : "none";
+  ST.cs_type=v; saveState(); csUpdateAutoInfo();
+}
+
 function parseCustomSteps(){
-  const raw=$("cs_steps").value;
-  const steps=[]; const lines=raw.split(/\r?\n/);
-  for(let i=0;i<lines.length;i++){
-    const s=lines[i].trim();
-    if(!s || s.startsWith("#")) continue;
-    const parts=s.split(/[\s,\t]+/).filter(x=>x);
-    if(parts.length<2) return {err:`${i+1}번째 줄 형식 오류: '지속시간  온도' 두 값이 필요합니다.`};
-    const dur=parseFloat(parts[0]), temp=parseFloat(parts[1]);
-    if(!isFinite(dur)||!isFinite(temp)) return {err:`${i+1}번째 줄 숫자 오류: '${s}'`};
-    if(!(dur>0)) return {err:`${i+1}번째 줄 지속시간은 0보다 커야 합니다.`};
+  const steps=[]; const rows=csCollectSteps();
+  for(let i=0;i<rows.length;i++){
+    const [d,t]=rows[i];
+    if(!d && !t) continue;
+    const dur=parseFloat(d), temp=parseFloat(t);
+    if(!isFinite(dur)||!isFinite(temp)) return {err:`${i+1}번째 스텝의 값이 올바르지 않습니다 (지속시간·온도를 숫자로).`};
+    if(!(dur>0)) return {err:`${i+1}번째 스텝의 지속시간은 0보다 커야 합니다.`};
     steps.push([dur,temp]);
   }
-  if(!steps.length) return {err:"스텝을 한 줄 이상 입력하세요. (예:  120  400)"};
+  if(!steps.length) return {err:"스텝을 하나 이상 입력하세요."};
   return {steps};
 }
 
@@ -1226,39 +1298,78 @@ function computeCustom(silent){
   const p=parseCustomSteps();
   if(p.err){ if(!silent) setStatus(p.err,"err"); return; }
 
-  ST.cs_m0=$("cs_m0").value; ST.cs_steps=$("cs_steps").value; saveState();
+  ST.cs_m0=$("cs_m0").value; ["cs_auto_min","cs_auto_total","cs_auto_maxtemp","cs_auto_interval"].forEach(id=>ST[id]=$(id).value);
+  ST.cs_steps=csCollectSteps().map(pr=>pr.join(" ")).join("\n"); ST.cs_type=csType; saveState();
 
   const fe=TWO_PHASE?FIT_EARLY:null;
   const boundary=fe?(parseFloat($("boundary").value)||120):0;
-  const {rows,series}=simulateCustomSchedule(FIT,m0,p.steps,fe,boundary);
-  customSeries=series; customBoundary=fe?boundary:0;
+  const {rows:mrows,series}=simulateCustomSchedule(FIT,m0,p.steps,fe,boundary);
+  customBoundary=fe?boundary:0;
+  let allSeries=series;
+  let tAfter=mrows.length?mrows[mrows.length-1].t_end:0;
+  let mAfter=mrows.length?mrows[mrows.length-1].M_end:m0;
+  let cum=m0-mAfter;
+
+  // 공통 표시 행
+  const disp=[];
+  mrows.forEach(r=>{
+    let note="";
+    if(r.crosses) note="경계 걸침";
+    else if(fe) note = r.t_start<boundary-1e-9 ? "초기k" : "안정k";
+    if(FIT.is_extrap(r.T_used)) note=(note?note+" · ":"")+"외삽";
+    disp.push({t_start:r.t_start,t_end:r.t_end,T_used:r.T_used,k:r.k,M_start:r.M_start,M_end:r.M_end,
+      dM:r.dM,rate_start:r.rate_start,rate_end:r.rate_end,cum:r.cum,note});
+  });
+
+  // 자동 이어붙이기
+  let autoMsg="";
+  if(csType==="auto"){
+    const minRate=parseFloat($("cs_auto_min").value), totalTime=parseFloat($("cs_auto_total").value);
+    const maxTemp=parseFloat($("cs_auto_maxtemp").value)||400;
+    const ivTxt=$("cs_auto_interval").value.trim(); const ramp=ivTxt?parseFloat(ivTxt):null;
+    if(!(minRate>0)||!(totalTime>0)){ if(!silent) setStatus("자동 구간의 최소 승화량/총 공정시간을 숫자로 입력하세요.","err"); return; }
+    if(totalTime<=tAfter+1e-9){
+      autoMsg=` · ⚠ 총 공정시간(${g(totalTime)})이 수동 구간(${g(tAfter)})보다 짧아 자동 구간 없음`;
+    }else{
+      const autoSched=buildFloorSchedule(FIT,mAfter,minRate,totalTime,maxTemp,
+        {rampInterval:ramp,fitEarly:fe,boundary:fe?boundary:0,tStart:tAfter});
+      autoSched.forEach(r=>{
+        const dM=r.M_start-r.M_end; cum+=dM;
+        let note=String(r.note).replace(" ·초기k","").replace("정상","").trim();
+        note=("자동"+(note?" · "+note:"")).replace(/^ ·? ?/,"");
+        disp.push({t_start:r.t_start,t_end:r.t_end,T_used:r.T_used,k:r.k,M_start:r.M_start,M_end:r.M_end,
+          dM,rate_start:r.rate_start,rate_end:r.rate_end,cum,note});
+      });
+      let autoSeries=schedRateSeries(autoSched);
+      if(autoSeries.length && allSeries.length && Math.abs(autoSeries[0].t-allSeries[allSeries.length-1].t)<1e-6)
+        autoSeries=autoSeries.slice(1);
+      allSeries=allSeries.concat(autoSeries);
+    }
+  }
+  customSeries=allSeries;
 
   const thead=$("customTable").querySelector("thead"), tbody=$("customTable").querySelector("tbody");
   thead.innerHTML="<tr><th class='l'>구간(min)</th><th>온도</th><th>k</th><th>M₀</th><th>ΔM</th><th>M₁</th><th>시작(mg/hr)</th><th>종료(mg/hr)</th><th>누적ΔM</th><th class='l'>비고</th></tr>";
   tbody.innerHTML="";
-  rows.forEach(r=>{
-    let note="";
-    if(r.crosses) note="경계 걸침(초기k→안정k)";
-    else if(fe) note = r.t_start<boundary-1e-9 ? "초기k" : "안정k";
-    if(FIT.is_extrap(r.T_used)) note=(note?note+" · ":"")+"외삽";
+  disp.forEach(r=>{
     const tr=document.createElement("tr");
-    if(note.includes("외삽")) tr.className="extrap";
+    if(r.note.includes("미달")) tr.className="warn"; else if(r.note.includes("외삽")) tr.className="extrap";
     tr.innerHTML=`<td class='l'>${fmt(r.t_start,0)}-${fmt(r.t_end,0)}</td><td>${g(r.T_used)}</td><td>${fmt(r.k,6)}</td>`+
       `<td>${fmt(r.M_start,1)}</td><td>${fmt(r.dM,1)}</td><td>${fmt(r.M_end,1)}</td>`+
-      `<td>${fmt(r.rate_start,1)}</td><td>${fmt(r.rate_end,1)}</td><td>${fmt(r.cum,1)}</td><td class='l'>${note}</td>`;
+      `<td>${fmt(r.rate_start,1)}</td><td>${fmt(r.rate_end,1)}</td><td>${fmt(r.cum,1)}</td><td class='l'>${r.note}</td>`;
     tbody.appendChild(tr);
   });
 
   const dl=["time(min)\t온도(C)\t잔여질량(mg)\t시간당승화량(mg/hr)"];
-  for(const pt of series) dl.push(`${pt.t.toFixed(1)}\t${g(pt.T)}\t${pt.m.toFixed(3)}\t${pt.rate.toFixed(3)}`);
+  for(const pt of allSeries) dl.push(`${pt.t.toFixed(1)}\t${g(pt.T)}\t${pt.m.toFixed(3)}\t${pt.rate.toFixed(3)}`);
   $("customData").value=dl.join("\n");
 
-  const totalTime=rows.length?rows[rows.length-1].t_end:0;
-  const mFinal=rows.length?rows[rows.length-1].M_end:m0;
+  const totalT=disp.length?disp[disp.length-1].t_end:0;
+  const mFinal=disp.length?disp[disp.length-1].M_end:m0;
   const totalDM=m0-mFinal, pct=m0?totalDM/m0*100:0;
   $("customSummary").innerHTML=
-    `총 공정시간 <b>${g(totalTime)}</b> min (${(totalTime/60).toFixed(2)} h) · `+
-    `총 승화량 <b>${fmt(totalDM,1)}</b> mg · 최종 질량 ${fmt(mFinal,1)} mg · 총 승화율 <b>${fmt(pct,2)}</b> %`;
+    `총 공정시간 <b>${g(totalT)}</b> min (${(totalT/60).toFixed(2)} h) · `+
+    `총 승화량 <b>${fmt(totalDM,1)}</b> mg · 최종 질량 ${fmt(mFinal,1)} mg · 총 승화율 <b>${fmt(pct,2)}</b> %${autoMsg}`;
 
   drawCustomPlot();
 }
@@ -1310,9 +1421,19 @@ function initUI(){
   // 상태 → 위젯
   $("url").value = ST.url || DEFAULT_URL;
   $("boundary").value=ST.boundary;
-  ["p_temp","p_m0","p_dt","r_m0","r_minrate","r_total","r_starttemp","r_interval","r_ratio","r_maxtemp","r_minstep","cs_m0"]
+  ["p_temp","p_m0","p_dt","r_m0","r_minrate","r_total","r_starttemp","r_interval","r_ratio","r_maxtemp","r_minstep",
+   "cs_m0","cs_auto_min","cs_auto_total","cs_auto_maxtemp","cs_auto_interval"]
     .forEach(id=>{ if(ST[id]!==undefined && ST[id]!=="") $(id).value=ST[id]; });
-  if(ST.cs_steps && ST.cs_steps.trim()) $("cs_steps").value=ST.cs_steps;
+  // 커스텀 스텝 편집기 복원(없으면 예시 스텝)
+  let csPairs=[];
+  (ST.cs_steps||"").split(/\r?\n/).forEach(line=>{
+    const parts=line.trim().split(/[\s,\t]+/).filter(x=>x);
+    if(parts.length>=2) csPairs.push([parts[0],parts[1]]);
+  });
+  if(!csPairs.length) csPairs=[["120","400"],["180","380"]];
+  csPairs.forEach(([d,t])=>$("csSteps").appendChild(csStepRow(d,t)));
+  setCsType(ST.cs_type==="auto"?"auto":"manual");
+  csOnStepsChange();
   segSel("fitmode",ST.fitmode); segSel("model",ST.model);
   $("boundaryWrap").style.display = ST.model==="two" ? "" : "none";
 
@@ -1338,6 +1459,9 @@ function initUI(){
   $("customMode").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b)return;
     customPlotMode=b.dataset.v; segSel("customMode",customPlotMode); drawCustomPlot(); });
   $("btnCustom").addEventListener("click",()=>computeCustom(false));
+  $("btnAddStep").addEventListener("click",()=>csAddStep("",""));
+  $("csType").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b)return; setCsType(b.dataset.v); });
+  $("cs_auto_total").addEventListener("input",csUpdateAutoInfo);
   $("btnCopyCustom").addEventListener("click",()=>{
     const ta=$("customData"); if(!ta.value) return;
     navigator.clipboard?.writeText(ta.value).then(()=>setStatus("데이터 복사됨"),()=>{ta.select();document.execCommand("copy");})
